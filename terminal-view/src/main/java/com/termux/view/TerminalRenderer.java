@@ -23,8 +23,10 @@ import com.termux.terminal.WcWidth;
 public final class TerminalRenderer {
 
     final int mTextSize;
-    final Typeface mTypeface;
+    /** Faces indexed by the Android Typeface style constants. */
+    final Typeface[] mTypefaces;
     private final Paint mTextPaint = new Paint();
+    private int mTypefaceStyle = -1;
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
@@ -35,13 +37,21 @@ public final class TerminalRenderer {
     /** The {@link #mFontLineSpacing} + {@link #mFontAscent}. */
     final int mFontLineSpacingAndAscent;
 
-    private final float[] asciiMeasures = new float[127];
+    private final boolean mHasFontVariants;
+    private final float[][] asciiMeasures;
 
     public TerminalRenderer(int textSize, Typeface typeface) {
-        mTextSize = textSize;
-        mTypeface = typeface;
+        this(textSize, new Typeface[]{typeface, null, null, null});
+    }
 
-        mTextPaint.setTypeface(typeface);
+    TerminalRenderer(int textSize, Typeface[] typefaces) {
+        mTextSize = textSize;
+        mTypefaces = typefaces;
+        mHasFontVariants = typefaces[Typeface.BOLD] != null || typefaces[Typeface.ITALIC] != null
+            || typefaces[Typeface.BOLD_ITALIC] != null;
+        asciiMeasures = new float[typefaces.length][];
+
+        setTypefaceStyle(Typeface.NORMAL);
         mTextPaint.setAntiAlias(true);
         mTextPaint.setTextSize(textSize);
 
@@ -51,10 +61,35 @@ public final class TerminalRenderer {
         mFontWidth = mTextPaint.measureText("X");
 
         StringBuilder sb = new StringBuilder(" ");
-        for (int i = 0; i < asciiMeasures.length; i++) {
-            sb.setCharAt(0, (char) i);
-            asciiMeasures[i] = mTextPaint.measureText(sb, 0, 1);
+        for (int style = 0; style < asciiMeasures.length; style++) {
+            if (style != Typeface.NORMAL && typefaces[style] == null) {
+                asciiMeasures[style] = asciiMeasures[Typeface.NORMAL];
+                continue;
+            }
+            setTypefaceStyle(style);
+            float[] measures = new float[127];
+            for (int i = 0; i < measures.length; i++) {
+                sb.setCharAt(0, (char) i);
+                measures[i] = mTextPaint.measureText(sb, 0, 1);
+            }
+            asciiMeasures[style] = measures;
         }
+    }
+
+    private static int getTypefaceStyle(int effect) {
+        int style = Typeface.NORMAL;
+        if ((effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0) style |= Typeface.BOLD;
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0) style |= Typeface.ITALIC;
+        return style;
+    }
+
+    private void setTypefaceStyle(int style) {
+        if (mTypefaceStyle == style) return;
+        mTypefaceStyle = style;
+        Typeface face = mTypefaces[style];
+        mTextPaint.setTypeface(face != null ? face : mTypefaces[Typeface.NORMAL]);
+        mTextPaint.setFakeBoldText(face == null && (style & Typeface.BOLD) != 0);
+        mTextPaint.setTextSkewX(face == null && (style & Typeface.ITALIC) != 0 ? -0.35f : 0.f);
     }
 
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
@@ -130,7 +165,13 @@ public final class TerminalRenderer {
                 // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
                 // smileys which android font renders as wide.
                 // If this is detected, we draw this code point scaled to match what wcwidth() expects.
-                final float measuredCodePointWidth = (codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] : mTextPaint.measureText(line,
+                float[] measures = asciiMeasures[Typeface.NORMAL];
+                if (mHasFontVariants) {
+                    int typefaceStyle = getTypefaceStyle(TextStyle.decodeEffect(style));
+                    measures = asciiMeasures[typefaceStyle];
+                    if (codePoint >= measures.length) setTypefaceStyle(typefaceStyle);
+                }
+                final float measuredCodePointWidth = (codePoint < measures.length) ? measures[codePoint] : mTextPaint.measureText(line,
                     currentCharIndex, charsForCodePoint);
                 final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
@@ -185,9 +226,9 @@ public final class TerminalRenderer {
         int foreColor = TextStyle.decodeForeColor(textStyle);
         final int effect = TextStyle.decodeEffect(textStyle);
         int backColor = TextStyle.decodeBackColor(textStyle);
-        final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
+        final int typefaceStyle = getTypefaceStyle(effect);
+        final boolean bold = (typefaceStyle & Typeface.BOLD) != 0;
         final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
-        final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
         final boolean strikeThrough = (effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0;
         final boolean dim = (effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0;
 
@@ -249,9 +290,8 @@ public final class TerminalRenderer {
                 foreColor = 0xFF000000 + (red << 16) + (green << 8) + blue;
             }
 
-            mTextPaint.setFakeBoldText(bold);
+            setTypefaceStyle(typefaceStyle);
             mTextPaint.setUnderlineText(underline);
-            mTextPaint.setTextSkewX(italic ? -0.35f : 0.f);
             mTextPaint.setStrikeThruText(strikeThrough);
             mTextPaint.setColor(foreColor);
 

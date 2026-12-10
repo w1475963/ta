@@ -511,9 +511,24 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             updateBackgroundColor();
 
             final Typeface newTypeface = (fontFile.exists() && fontFile.length() > 0) ? Typeface.createFromFile(fontFile) : Typeface.MONOSPACE;
-            mActivity.getTerminalView().setTypeface(newTypeface);
+            mActivity.getTerminalView().setTypefaces(newTypeface, loadOptionalTypeface("font-bold.ttf"),
+                loadOptionalTypeface("font-italic.ttf"), loadOptionalTypeface("font-bold-italic.ttf"));
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForFontAndColors()", e);
+        }
+    }
+
+    @Nullable
+    private static Typeface loadOptionalTypeface(String filename) {
+        File file = new File(TermuxConstants.TERMUX_DATA_HOME_DIR, filename);
+        try {
+            if (!file.isFile() || file.length() == 0) return null;
+            Typeface face = Typeface.createFromFile(file);
+            // Android can return DEFAULT for an invalid font file.
+            return face == Typeface.DEFAULT ? null : face;
+        } catch (RuntimeException e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to load font " + file, e);
+            return null;
         }
     }
 
